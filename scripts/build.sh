@@ -2,18 +2,19 @@
 # Build the enclave and its host application into <tree>/build/<name>/ (app, enclave.signed.so).
 # Run inside the image (docker/Dockerfile) or on a host with the SGX SDK at $SGX_SDK.
 # Usage: scripts/build.sh [name ...]      default: every build below. Each build takes a few minutes.
-# enclave/ holds the evaluated source. enclave_qtrace/ adds the trace markers of the whole-read check (scripts/qtrace.patch) and
-# enclave_load/ the open-loop load driver and the padded-read switch (scripts/load.patch). Both copies are made on first use, and
-# every addition compiles only under its own flag.
+# enclave/ holds the source of the design in the paper. It ranks the candidates of the unsorted region on their full vectors, and
+# the paper's timed reads ranked them by code score. enclave_qtrace/ adds the trace markers of the whole-read check
+# (scripts/qtrace.patch) and enclave_load/ the open-loop load driver and the padded-read switch (scripts/load.patch). Both copies
+# are made on first use, and every addition compiles only under its own flag.
 set -euo pipefail
 A=$(cd "$(dirname "$0")/.." && pwd); cd "$A"
 : "${SGX_SDK:=/opt/intel/sgxsdk}"; set +u; source "$SGX_SDK/environment"; set -u
 BASE="-DFIX_IV -DFIX_FRESHNESS -DFIX_BATCH -DH3B -DVER_POOL=17400000u -DEVAL_K=10 -DRL=10 -DH3F"
 declare -A V=(
-  [ed]=""                                 # the deployed build: the evaluated binary
+  [ed]=""                                 # the deployed build, without the test hooks
   [e]="-DF_TEST"                          # the same store with the test hooks the checks read
   [eq]="-DF_TEST -DH3B_TRACE"             # whole-read trace build (enclave_qtrace/)
-  [load]="-DF_TEST"                       # the evaluated flags with the load driver (enclave_load/)
+  [load]="-DF_TEST"                       # the flags of e with the load driver (enclave_load/)
   [load_pad]="-DF_TEST -DT_WOVR_ALL=4096u"   # every read padded to width 4096: cost only, answers meaningless (enclave_load/)
 )
 declare -A TREE=( [eq]=enclave_qtrace [load]=enclave_load [load_pad]=enclave_load )

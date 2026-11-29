@@ -10,9 +10,8 @@ import matplotlib
 matplotlib.use("pdf")
 import matplotlib.pyplot as plt  # noqa: E402
 
-RES = Path(__file__).resolve().parent / "data"     # the run summaries the plots read
-LOAD = RES / "load_runs"
-OUT = Path(__file__).resolve().parent / "out"      # plots, and their points under out/src/
+RES = Path(__file__).resolve().parent / "data"      # the run summaries the plots read
+OUT = Path(__file__).resolve().parent / "out"       # plots, and their points under out/src/
 (OUT / "src").mkdir(parents=True, exist_ok=True)
 
 COLUMN_IN = 3.5                                     # IEEEtran \columnwidth, 252 pt
@@ -21,12 +20,12 @@ plt.rcParams.update({
     "font.family": "serif",
     "font.serif": ["Times New Roman", "Times", "STIX Two Text"],
     "mathtext.fontset": "stix",
-    "font.size": 7,
-    "axes.labelsize": 7,
-    "axes.titlesize": 7,
-    "xtick.labelsize": 6.5,
-    "ytick.labelsize": 6.5,
-    "legend.fontsize": 6,
+    "font.size": 8,
+    "axes.labelsize": 8,
+    "axes.titlesize": 8,
+    "xtick.labelsize": 8,
+    "ytick.labelsize": 8,
+    "legend.fontsize": 8,
     "axes.linewidth": 0.5,
     "lines.linewidth": 0.7,
     "lines.markersize": 3,

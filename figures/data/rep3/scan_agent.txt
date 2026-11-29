@@ -1,0 +1,25 @@
+Times in ms; ratios dimensionless. Medians average middle pairs; p50/p99 percentiles use nearest rank. Scan n=60 includes every query; p99 is its observed maximum, with limited tail precision.
+Scan and Huddle compare store/workers; only Huddle A/B rows pair by(rep,ent). Own rep0 excluded. Scan service=pass+query service.
+store | workers | scan | scan n | own matched keys / pooled n | scan latency p50/p99 | scan pass median/p99 | scan service median/p99 | own pooled median/p99 | A median | B median | paired B/A median/p99 | bracket median drift % | ratio of medians scan service/own
+agent | 1 | scan | 60 | 1000 / 2000 | 88.674600/132.013900 | 69.147750/112.722500 | 88.590450/131.928400 | 4.428300/24.107600 | 4.430800 | 4.425400 | 0.999478/1.062147 | -0.122 | 20.005521
+own width | matched keys | pooled n | median/p99 ms
+agent/1 1 | 155 | 310 | 3.759050/5.423200
+agent/1 2 | 160 | 320 | 3.979650/5.741900
+agent/1 4 | 290 | 580 | 4.416150/6.401500
+agent/1 8 | 170 | 340 | 5.292250/7.717000
+agent/1 16 | 135 | 270 | 7.036550/10.367300
+agent/1 32 | 45 | 90 | 10.529550/15.675300
+agent/1 64 | 20 | 40 | 17.540750/26.409900
+agent/1 128 | 20 | 40 | 24.001050/29.783200
+agent/1 256 | 5 | 10 | 24.957100/25.656200
+agent | 7 | scan | 60 | 1000 / 2000 | 22.810100/60.873900 | 14.149850/45.985300 | 22.820000/60.852300 | 4.781900/8.626800 | 4.773650 | 4.796450 | 0.999514/1.097301 | 0.478 | 4.772162
+own width | matched keys | pooled n | median/p99 ms
+agent/7 1 | 155 | 310 | 4.732100/5.011000
+agent/7 2 | 160 | 320 | 4.731800/4.961600
+agent/7 4 | 290 | 580 | 4.739250/5.236100
+agent/7 8 | 170 | 340 | 4.952700/5.731300
+agent/7 16 | 135 | 270 | 5.156000/5.435500
+agent/7 32 | 45 | 90 | 5.590000/5.830000
+agent/7 64 | 20 | 40 | 6.654500/6.772900
+agent/7 128 | 20 | 40 | 8.604000/8.862600
+agent/7 256 | 5 | 10 | 9.178350/9.441300

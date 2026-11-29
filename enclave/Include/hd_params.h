@@ -160,7 +160,7 @@
 #define HD_KOUT            10      /* final top-k returned to host */
 
 /* Service-equivalence build: return fixed-size 921-byte Data ORAM records
- * with the top-10 IDs. Off in the evaluated build. */
+ * with the top-10 IDs. Off in the default build. */
 #ifndef HD_RETURN_PAYLOAD
 #define HD_RETURN_PAYLOAD 0
 #endif

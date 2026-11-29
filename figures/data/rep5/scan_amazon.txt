@@ -1,0 +1,19 @@
+Times in ms; ratios dimensionless. Medians average middle pairs; p50/p99 percentiles use nearest rank. Scan n=60 includes every query; p99 is its observed maximum, with limited tail precision.
+Scan and Huddle compare store/workers; only Huddle A/B rows pair by(rep,ent). Own rep0 excluded. Scan service=pass+query service.
+store | workers | scan | scan n | own matched keys / pooled n | scan latency p50/p99 | scan pass median/p99 | scan service median/p99 | own pooled median/p99 | A median | B median | paired B/A median/p99 | bracket median drift % | ratio of medians scan service/own
+amazon | 1 | scan | 60 | 1000 / 2000 | 249.850400/470.776200 | 228.142200/271.886200 | 249.808400/294.295000 | 5.839500/13.323100 | 5.838550 | 5.840250 | 1.000172/1.096007 | 0.029 | 42.779074
+own width | matched keys | pooled n | median/p99 ms
+amazon/1 1 | 665 | 1330 | 5.816500/6.357800
+amazon/1 2 | 105 | 210 | 6.057950/6.302100
+amazon/1 4 | 115 | 230 | 6.545350/7.262800
+amazon/1 8 | 65 | 130 | 7.514800/7.905600
+amazon/1 16 | 35 | 70 | 9.447200/9.754200
+amazon/1 32 | 15 | 30 | 13.353800/13.780900
+amazon | 7 | scan | 60 | 1000 / 2000 | 47.735800/125.612400 | 38.005150/112.918600 | 47.719300/125.598100 | 5.759400/7.447400 | 5.778650 | 5.744500 | 0.994328/1.305198 | -0.591 | 8.285464
+own width | matched keys | pooled n | median/p99 ms
+amazon/7 1 | 665 | 1330 | 5.749300/7.437200
+amazon/7 2 | 105 | 210 | 5.751050/7.452900
+amazon/7 4 | 115 | 230 | 5.751500/6.506200
+amazon/7 8 | 65 | 130 | 6.015300/7.796300
+amazon/7 16 | 35 | 70 | 6.251350/8.183300
+amazon/7 32 | 15 | 30 | 6.760950/8.845800

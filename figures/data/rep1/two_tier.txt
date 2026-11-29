@@ -1,0 +1,9 @@
+Whole read, two-tier form, Amazon store: median ms in each of four processes (80 pairs per width).
+== whole read, 1 worker(s) ==
+W 128 two-tier | pairs 80 | 28.55 / 28.58 / 28.61 / 28.54
+W 256 two-tier | pairs 80 | 29.49 / 29.53 / 29.56 / 29.50
+W 512 two-tier | pairs 80 | 31.24 / 31.29 / 31.30 / 31.22
+== whole read, 7 worker(s) ==
+W 128 two-tier | pairs 80 | 10.64 / 10.68 / 10.69 / 10.65
+W 256 two-tier | pairs 80 | 10.93 / 10.95 / 10.94 / 10.90
+W 512 two-tier | pairs 80 | 11.22 / 11.19 / 11.21 / 11.14

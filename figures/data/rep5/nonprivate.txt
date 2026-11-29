@@ -1,0 +1,13 @@
+mode=np W=1 queries=20 median_ms=0.024841 p99_ms=0.060499
+mode=np W=2 queries=20 median_ms=0.025283 p99_ms=0.035867
+mode=np W=4 queries=20 median_ms=0.026084 p99_ms=0.057919
+mode=np W=8 queries=20 median_ms=0.028509 p99_ms=0.056815
+mode=np W=16 queries=20 median_ms=0.032349 p99_ms=0.045072
+mode=np W=32 queries=20 median_ms=0.04 p99_ms=0.098317
+mode=np W=64 queries=20 median_ms=0.05497 p99_ms=0.115605
+mode=np W=128 queries=20 median_ms=0.085683 p99_ms=0.137412
+mode=np W=256 queries=20 median_ms=0.146634 p99_ms=0.201084
+mode=np W=512 queries=20 median_ms=0.267254 p99_ms=0.334045
+mode=np W=1024 queries=20 median_ms=0.51018 p99_ms=0.576765
+mode=np W=2048 queries=20 median_ms=0.995013 p99_ms=1.018939
+mode=np W=4096 queries=20 median_ms=1.965515 p99_ms=2.035473

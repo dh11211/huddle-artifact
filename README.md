@@ -1,44 +1,67 @@
 # Huddle
 
-Huddle is a doubly oblivious retrieval store in an Intel SGX enclave. This folder holds the enclave and host source of the
-evaluated build, a native build of the store logic with a Python simulator of the design, small test stores, the generator of the
-evaluated Amazon store, and the scripts that draw Figs. 2 and 3. It is a research prototype.
+Code for the paper "Huddle: Entity-Private Retrieval over Shared Stores with Cohort-Based Growth in SGX". Huddle is a
+doubly oblivious retrieval store in an Intel SGX enclave. This is a research prototype and is not ready for production use.
+
+## What is here
+
+| Folder | Contents |
+|---|---|
+| `enclave/` | Enclave and host source of the design in the paper. It ranks the candidates of the unsorted region on their full vectors (§III-C), and the timed reads of §V ranked them by code score (§V-A). `Enclave/h3f.inc` holds the store logic, `Enclave/hd_circuit_oram.cpp` the doubly oblivious Circuit ORAM, `App/` the host side. |
+| `native/` | A native build of the store logic, a Python simulator of the design, and the test store generators |
+| `fixtures/` | Small test stores |
+| `scripts/`, `checks/`, `docker/` | Build, run and check scripts, and the build image |
+| `figures/` | Plot scripts for Figs. 2 and 3 and the rows of the run summaries they read |
+
+Not here: the single-query scan and the non-private read that the paper compares against (their measured times are in
+`figures/data/`), the recall runs of §V-G, and scripts that build Tables I to IV (`native/sim_events.py` simulates the
+growth rules and the width-history attack behind Table I).
 
 ## Requirements
 
-- Native test: `clang++` (C++17; set `CXX=g++` to use g++) and Python 3.
-- Enclave: an Intel CPU with SGX and flexible launch control, the in-kernel driver (`/dev/sgx_enclave`), and either Docker or the
-  Intel SGX SDK 2.29 with its runtime, `gcc`, `make`, `patch` and Python 3 with numpy. The small stores fit in 16 GB; the evaluated
-  store needs about 75 GB at one worker and 62 GB at seven. The paper's numbers come from a Xeon E-2288G (8 cores, SGXv1).
-- Figures: Python 3 with matplotlib.
+- Without SGX: Python 3 with matplotlib, and `clang++` or `g++` (C++17; set `CXX=g++`).
+- With SGX: an Intel CPU with SGX and flexible launch control, `/dev/sgx_enclave`, and either Docker or Intel SGX SDK 2.29
+  with `gcc`, `make`, `patch` and Python 3 with numpy. The small stores fit in 16 GB. The evaluated store needs about 75 GB
+  on one worker and 62 GB on seven. The paper's numbers are from a Xeon E-2288G (8 cores, SGXv1).
 
-## Build (about 5 minutes)
+## Without SGX (about 2 minutes)
+
+```bash
+(cd native && python3 test_events.py native)
+```
+
+Replays nine small streams under each growth rule on one and seven workers. All 36 event logs equal the simulator's line by
+line and every out-of-order maintenance call is refused. The last line is `EVENT_TEST PASS`.
+
+```bash
+(cd figures && python3 plot_width.py && python3 plot_load.py)
+```
+
+Draws Figs. 2 and 3 from the run summaries and writes the plots and their points to `figures/out/`.
+
+## With SGX
+
+Build (about 5 minutes):
 
 ```bash
 docker build -t huddle-sgx docker/
 docker run --rm --user $(id -u):$(id -g) -v $PWD:$PWD -w $PWD huddle-sgx scripts/build.sh
 ```
 
-On a host with the SDK, run `scripts/build.sh` directly. It builds `ed`, the evaluated binary; `e`, the same store with the test
-hooks the checks read; `eq`, which adds trace markers (`scripts/qtrace.patch`); and `load` and `load_pad`, which add the open-loop
-load driver and a switch that pads every read to width 4096 (`scripts/load.patch`). Each addition compiles only under its own flag.
+With the SDK on the host, run `scripts/build.sh` and prefix the stages below with `HD_HOST=1`.
 
-## Run
+Each stage ends with `CHECK PASS <stage>` and exit status 0, or names the failing case and exits 1. Outputs go to `results/`.
 
-Each stage ends with `CHECK PASS <stage>` and exit 0, or names the failing case and exits 1. Stages run in the image when it exists;
-`HD_HOST=1` runs them on the host. Outputs go to `results/`.
-
-| Command | What it shows | Time |
+| Command | What it checks | Time |
 |---|---|---|
-| `cd native && python3 test_events.py native` | The store logic, built natively, replays nine small streams under each growth rule at one and seven workers, and each of the 36 event logs equals the simulator's line by line. Every out-of-order maintenance call is refused. Last line `EVENT_TEST PASS`. | 1 min |
-| `scripts/run_stages.sh correct` | Replays with deletes and list deletes at one and seven workers. Every entity with a delete, up to 4,000 updated entities and 1,000 others are read back and compared with the model, and a reference check recomputes queried answers in the clear. The deployed build `ed` refuses all 20 test hooks and applies 20,000 updates. | 30 min |
-| `scripts/run_stages.sh qtrace` | Whole-read traces (§IV): every entity is queried under both growth rules, at one and seven workers and two read widths each. Each query's host trace is R's chunks, the shortlist network, ten slot passes and ten payload reads, then the merge, and it is the same whatever the entity holds. | 25 min |
-| `scripts/run_stages.sh load` | The open-loop driver (§V-E) on the small stores: Poisson arrivals at one and seven workers, and a run that pads every read to width 4096 (§V-F). Each run finishes its schedule with 0 wrong answers on read-back. | 10 min |
+| `scripts/run_stages.sh correct` | Answers after deletes and list deletes, on one and seven workers, against the model and a clear-text reference. The deployed build refuses the test hooks. | 30 min |
+| `scripts/run_stages.sh qtrace` | §IV: each query's host trace has the same form whatever the entity holds, for every entity, both growth rules, one and seven workers. | 25 min |
+| `scripts/run_stages.sh load` | The open-loop driver of §V-E and the padded read of §V-F on the small stores. Each run finishes its schedule with no wrong answer on read-back. These timings are not the paper's. | 10 min |
 
-## Evaluated store
+## Evaluated store (optional, about 3.5 hours and 75 GB)
 
-The Amazon store is built from the 0-core ratings of Amazon Reviews 2023 (`Books.csv.gz`,
-https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/benchmark/0core/rating_only/Books.csv.gz):
+Download `Books.csv.gz` (0-core ratings, Amazon Reviews 2023):
+https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/benchmark/0core/rating_only/Books.csv.gz
 
 ```bash
 export STREAM_DIR=$HOME/huddle_stream STATES_DIR=$HOME/huddle_states
@@ -46,21 +69,11 @@ cd native && python3 make_states.py $STREAM_DIR /path/to/Books.csv.gz $STATES_DI
 STATE=$STATES_DIR/u_100000_500.state ../scripts/run_stages.sh setup_eval
 ```
 
-`make_states.py` replays the time-ordered stream to boundary 500 with C = 10^5 (one core, under an hour) and writes the store and
-its next eight epochs of updates. `setup_eval` runs setup and the re-randomization pass at one and seven workers (about 2 h 20 min,
-§V-A). `load_eval`, with `STATE`, `RATE` (queries per second), `NQ` (queries) and `WORKERS` (1 or 7) set, runs the load driver on the
-store, and `scripts/summarize_load.py results/runs/le_1` prints its latency quantiles. `native/make_small.py OUT` regenerates
-`fixtures/small/deletes.state` and `l_deletes.state` byte for byte.
+`make_states.py` takes under an hour on one core. `setup_eval` runs the setup of §V-A on one and seven workers (about
+2 h 20 min). To measure one point of Fig. 3, set `STATE`, `RATE` (queries per second, the multiple times the knee in the
+figure's caption), `NQ` (number of queries) and `WORKERS` (1 or 7), then:
 
-`figures/plot_width.py` (Fig. 2, §V-D) and `figures/plot_load.py` (Fig. 3, §V-E) draw from the run summaries in `figures/data/` and
-write the PDFs and their points to `figures/out/`.
-
-## Layout
-
-| Folder | Contents |
-|---|---|
-| `enclave/` | Enclave and host source. `Enclave/bench_h3b.cpp` holds the ecalls, `Enclave/h3f.inc` the store logic, `Enclave/setup_a.inc` the admission checks, `Enclave/hd_circuit_oram.cpp` the doubly oblivious Circuit ORAM; `App/` is the host side. |
-| `scripts/` | `build.sh`, `run_stages.sh`, the two patches, `summarize_load.py`, and `tlock.c`, which redirects the host app's lock file on the host |
-| `checks/`, `native/` | Checkers of `correct` and `qtrace`; the native build, simulator, test and store generators |
-| `fixtures/` | Small stores for `correct` and `load`, and the two query states of `qtrace` |
-| `figures/` | Plot scripts and their data |
+```bash
+scripts/run_stages.sh load_eval
+scripts/summarize_load.py results/runs/le_1    # le_7 for seven workers
+```
