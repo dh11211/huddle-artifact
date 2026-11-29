@@ -1,0 +1,77 @@
+enclave {
+    from "sgx_tstdc.edl" import *;
+    trusted {
+        public int ecall_h3b_alloc(uint32_t q, uint32_t S, uint32_t n, uint32_t D0, uint32_t L,
+                                   [user_check] uint8_t *t0, uint64_t b0, [user_check] uint8_t *t1, uint64_t b1,
+                                   [user_check] uint8_t *t2, uint64_t b2);
+        public int ecall_h3b_load(uint32_t q);
+        public void ecall_h3b_query_vec(uint64_t seed);
+        public uint32_t ecall_h3b_stash(uint32_t q, uint32_t level);
+        public uint64_t ecall_h3b_mism(uint32_t q);
+        public int ecall_h3b_entity(uint32_t q, uint32_t sg, uint32_t W);
+        public int ecall_h3b_perid(uint32_t q, uint32_t nids, uint64_t seed);
+        public int ecall_r_init(uint32_t slot, [user_check] uint8_t *host, uint64_t bytes, uint64_t n, uint32_t bpc);
+        public int ecall_r_encrypt(uint32_t slot, uint32_t t, uint32_t T, [user_check] const uint8_t *plain);
+        public int ecall_r_scan(uint32_t slot, uint32_t t, uint32_t T, uint32_t ent, uint64_t qseed);
+        public int ecall_h3b_merge(uint32_t S, uint32_t T, uint32_t olen, [out, count=olen] uint32_t *ids);
+        public uint32_t ecall_h3b_trace(uint32_t on, [user_check] uint64_t *out, uint32_t cap);
+        public int ecall_h3c_move(uint32_t q, uint32_t so, uint32_t w, uint32_t sn, uint32_t w2);
+        public uint32_t ecall_h3c_verify(uint32_t q, uint32_t so, uint32_t w, uint32_t sn, uint32_t w2);
+        public uint64_t ecall_h3c_dir(uint32_t ent, uint64_t value);
+        public int ecall_h3c_rpay_alloc(uint32_t i, uint32_t F, [user_check] uint8_t *tree, uint64_t bytes);
+        public int ecall_h3c_rfetch(uint32_t i, uint32_t rslot, uint32_t T, uint32_t K);
+        public uint64_t ecall_h3c_rp_mism(void);
+        public int ecall_h3d_entity(uint32_t q, uint32_t sg, uint32_t p, uint32_t W);
+        public uint64_t ecall_h3d_sort(uint32_t logn, uint64_t seed);
+        public void ecall_tamper_arm(char kind, uint32_t u);
+        public int ecall_a1v_plain(uint32_t slot, uint32_t t, uint32_t T, uint64_t qseed);
+        public int ecall_a6_read(uint32_t slot, uint32_t sg, uint32_t W);
+        public int ecall_u_oram(uint32_t q, uint32_t sg, uint32_t in_run, uint64_t seed);
+        public int ecall_a0c_first(uint32_t q, uint32_t sg, uint32_t W, uint32_t r, uint64_t seed);
+        public int ecall_u_r(uint32_t rslot, uint64_t pos, uint32_t ent, uint32_t in_run, uint64_t seed,
+                             [user_check] uint8_t *recs, [user_check] uint8_t *rows, uint32_t N);
+        public uint32_t ecall_u_check(uint32_t S, uint32_t rslot, [user_check] uint8_t *recs, [user_check] uint8_t *rows, uint32_t N);
+        public int ecall_f_admit([user_check] const uint32_t *words, uint32_t count);
+        public int ecall_f_init(uint32_t S, uint32_t N, uint32_t C, uint32_t alpha, uint32_t split, uint32_t nU, uint32_t ncoh, uint32_t ntops, [user_check] const uint32_t *tops,
+                 uint32_t dir_lo, uint32_t dir_blocks, uint32_t list_lo, uint32_t list_blocks, uint32_t list_next, uint32_t limit, uint32_t bump,
+                 uint32_t k, uint32_t lockstep, [user_check] const uint8_t *dirblk, [user_check] const uint8_t *listblk, [user_check] const uint64_t *stamp, [user_check] uint8_t *recs, [user_check] uint8_t *rows);
+        public int ecall_f_coh(uint32_t i, uint32_t width, uint32_t members, uint32_t list_blk, uint32_t list_len, uint32_t active);
+        public int ecall_f_win(uint32_t ent, uint32_t size, uint32_t cohort, uint32_t last);
+        public int ecall_f_r(uint32_t slot, uint32_t ent, uint32_t q, uint32_t cohort, uint32_t p);
+        public int ecall_f_r_done(void);
+        public int ecall_z_pass(uint32_t q, uint32_t r0, uint32_t nr);
+        public int ecall_z_pay(uint32_t k0, uint32_t nk);
+        public int ecall_z_done(void);
+        public int ecall_f_u_dir(uint32_t kind, uint32_t ent, uint32_t qd, uint64_t seed, [user_check] uint32_t *out_q);
+        public int ecall_f_u_oram(uint32_t q);
+        public int ecall_f_u_r(void);
+        public int ecall_f_u_pay(void);
+        public int ecall_f_rfetch([user_check] const uint32_t *ids, uint32_t K, uint32_t ent);
+        public uint32_t ecall_f_pay_check(uint32_t step);
+        public int ecall_f_del_tags(void);
+        public int ecall_f_del_pass(uint32_t t, uint32_t T);
+        public int ecall_f_del_row(void);
+        public int ecall_f_b_select(void);
+        public int ecall_f_b_stage(uint32_t b);
+        public int ecall_f_b_move(uint32_t q, uint32_t mi);
+        public int ecall_f_b_mdone(uint32_t mi);
+        public int ecall_f_b_compact(void);
+        public uint32_t ecall_f_verify(uint32_t ent, [user_check] uint32_t *size_out, [user_check] const uint32_t *del, uint32_t ndel);
+        public uint32_t ecall_f_lane_check(void);
+        public uint32_t ecall_f_replay_check(void);
+        public uint64_t ecall_f_stat(uint32_t what);
+        public int ecall_f_qdir(uint32_t ent, [user_check] uint32_t *out);
+        public int ecall_t_cfg(uint32_t rr, uint32_t thr, uint32_t force, [user_check] const uint64_t *cstamp);
+        public int ecall_t_codes(uint32_t q, uint64_t qseed);
+        public int ecall_t_fetch(uint32_t q);
+        public uint32_t ecall_t_ref(uint32_t ent, uint64_t qseed);
+        public int ecall_t_pq_load([user_check] const int16_t *cb);
+        public int ecall_t_tamper(uint32_t what, uint32_t idx, uint32_t val);
+    };
+    untrusted {
+        void ocall_print_string([in, string] const char *str);
+        void ocall_f_phase(int ph);
+        void ocall_f_yield(void) allow(ecall_f_qdir, ecall_h3b_query_vec, ecall_h3d_entity, ecall_r_scan, ecall_h3b_merge, ecall_f_rfetch, ecall_f_stat, ecall_h3b_trace, ecall_t_codes, ecall_t_fetch);
+        void ocall_f_event(uint32_t t, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g, uint32_t h);
+    };
+};

@@ -1,0 +1,109 @@
+--- a/App/h3f_app.inc
++++ b/App/h3f_app.inc
+@@ -37,6 +37,7 @@
+     uint32_t hdr[4] = {g_zop++, tag, a, cnt}; fwrite(hdr, 4, 4, f); fwrite(g_ztb.data(), 8, cnt, f);
+ }
+ static const char *PHN[] = {"", "tagsort", "pending", "counters", "catch", "wsort", "select", "lists", "fate", "extract", "stagesort", "compact", "lanes"};
++static uint32_t g_lo[4];
+ static int mode_h3f(int argc, char **argv) {
+     uint32_t S = atoi(argv[3]), n = atoi(argv[4]), D0 = atoi(argv[5]), L = atoi(argv[6]);
+     const char *state = argv[7]; std::string out = argv[8]; uint32_t qper = atoi(argv[9]); uint64_t x = strtoull(argv[10], 0, 10) | 1;
+@@ -278,7 +279,8 @@
+         double t0 = now_s();
+         { sgx_status_t s = ecall_f_qdir(g_eid, &rc, e, o); if (s || rc) die("qdir", s, rc); }
+         double t1 = now_s();
+-        uint32_t W = o[2] > 216u * S ? 216u * S : o[2], pp = 0;   /* the enclave holds the run; these arguments are ignored */
++        memcpy(g_lo, o, sizeof(o));
++        uint32_t W = o[2] > 216u * S ? 216u * S : o[2], pp = 0;
+         ecall_h3b_query_vec(g_eid, x);
+         double t2b;
+         if (o[3]) {
+@@ -436,6 +438,11 @@
+             for (uint32_t r = 0; r < qper; r++) {
+                 uint32_t e = (uint32_t)(xs(&x) % nU);
+                 trace_on(); one_read(e, k, r, r > 0); trace_off(4, e);
++            }
++            if (getenv("QALL") && i / N == nupd / N - 1) {
++                FILE *fc = fopen((out + ".cases").c_str(), "w");
++                for (uint32_t e = 0; e < nU; e++) { trace_on(); one_read(e, k, 0, false); trace_off(6, e); fprintf(fc, "%u,%u,%u,%u,%u\n", e, g_lo[0], g_lo[1], g_lo[2], g_lo[3]); }
++                fclose(fc);
+             }
+             fflush(fr);
+         }
+--- a/Enclave/bench_h3b.cpp
++++ b/Enclave/bench_h3b.cpp
+@@ -22,6 +22,9 @@
+ #include "sgx_trts.h"
+ #include "ipp/ippcp.h"
+ #include <immintrin.h>
++#ifdef H3B_TRACE
++void h3b_trace(uint16_t tree, uint32_t node, uint32_t rw);
++#endif
+ #ifdef H3F
+ #include <algorithm>
+ #include "setup_a.h"
+@@ -627,6 +630,9 @@
+     const __m256i ev = _mm256_set1_epi32((int)ent), ones = _mm256_set1_epi32(-1);
+     uint32_t bad = 0;
+     for (uint64_t c = c0; c < c1; c++) {
++#ifdef H3B_TRACE
++        h3b_trace(0xE003, (uint32_t)c, 0);
++#endif
+         bad |= r_crypt(a, r, c, r.cipher + c * r.pitch, a.buf, false);
+         for (uint32_t b = 0; b < r.bpc; b++) {
+             const uint8_t *blk = a.buf + (size_t)b * RBLK;
+@@ -655,6 +661,9 @@
+     return bad ? 3 : 0;
+ }
+ 
++#ifdef H3B_TRACE
++void h3b_trace(uint16_t tree, uint32_t node, uint32_t rw);
++#endif
+ /* ---- the answer: one public 1024-wide bitonic network over every shard's run and every R worker's lanes ---- */
+ #ifdef H3F
+ #ifndef EVAL_K
+@@ -717,6 +726,9 @@
+     }
+ #endif
+     for (int k = 2; k <= 1024; k *= 2) for (int j = k / 2; j > 0; j /= 2) for (int i = 0; i < 1024; i++) {
++#ifdef H3B_TRACE
++        if (i == 0) h3b_trace(0xE005, (uint32_t)(k * 2048 + j), 0);
++#endif
+         int o = i ^ j; if (o <= i) continue;
+         int32_t a = sk[i], z = sk[o]; uint32_t ai = si[i], zi = si[o];
+         int32_t sw = -(int32_t)((i & k) ? (a > z) : (a < z));
+@@ -1843,6 +1855,9 @@
+     if (T > 8u) HD_FATAL("e_fetch_workers");            /* T is public; r_scan refuses T > 8 */
+     for (uint32_t t = 0; t < TW; t++) for (uint32_t j = 0; j < (uint32_t)EVAL_K; j++) { lk[t * EVAL_K + j] = g_rk[t][j]; li[t * EVAL_K + j] = g_ri[t][j]; }
+     for (int k = 2; k <= 128; k *= 2) for (int j = k / 2; j > 0; j /= 2) for (int i = 0; i < 128; i++) {
++#ifdef H3B_TRACE
++        if (i == 0) h3b_trace(0xE006, (uint32_t)(k * 2048 + j), 0);
++#endif
+         int o = i ^ j; if (o <= i) continue;
+         int32_t x = lk[i], z = lk[o]; uint32_t xi = li[i], zi = li[o];
+         int32_t sw = -(int32_t)((i & k) ? (x > z) : (x < z));
+@@ -1864,6 +1879,9 @@
+         const __m256i fr = _mm256_set1_epi32(-(int)from_r);
+         uint32_t s = 0;
+         for (; s + 8u <= F; s += 8u) {
++#ifdef H3B_TRACE
++            if ((s & 63u) == 0) h3b_trace(0xE004, s, 0);
++#endif
+             __m256i m = _mm256_and_si256(_mm256_cmpeq_epi32(idx, sv), fr);
+             found = _mm256_or_si256(found, _mm256_and_si256(m, _mm256_loadu_si256((const __m256i *)(pidv + s))));
+             idx = _mm256_add_epi32(idx, inc);
+--- a/Enclave/h3f.inc
++++ b/Enclave/h3f.inc
+@@ -1859,7 +1859,11 @@
+         uint64_t cmw = ((uint64_t)o.w + g_f.S - 1u) / g_f.S, part = g_q.tt ? (uint64_t)g_t.rr : cmw;
+         if ((!g_q.tt && cmw > F_RUNMAX) || (uint64_t)g_f.S * part + (uint64_t)g_f.S * F_RCAND > F_MERGEMAX) { f_q_exit(); return F_EWIDTH; }
+     }
+-    out[0] = 0; out[1] = 0; out[2] = o.w; out[3] = g_q.tt;   /* the width and the form are public; the run stays here */
++#ifdef H3B_TRACE
++    out[0] = o.start; out[1] = o.p; out[2] = o.w; out[3] = g_q.tt;
++#else
++    out[0] = 0; out[1] = 0; out[2] = o.w; out[3] = g_q.tt;
++#endif   /* the width and the form are public; the run stays here */
+     F_HOOK(18);                                          /* a host may hold the directory step here, its fields written */
+     uint64_t gen = f_q_words();
+     __atomic_store_n(&g_qready, gen, __ATOMIC_RELEASE);    /* the query is open to its steps only now */

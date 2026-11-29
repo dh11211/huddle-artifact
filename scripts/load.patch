@@ -1,0 +1,380 @@
+--- a/App/h3f_app.inc
++++ b/App/h3f_app.inc
+@@ -8,6 +8,13 @@
+  * ecall_f_coh takes each cohort's members with records. */
+ #include <unordered_map>
+ #include <atomic>
++#include <deque>
++#include <sys/resource.h>
++#include <immintrin.h>
++#include "load_sched.h"
++#include "load_answers.h"
++#include <cerrno>
++static uint32_t g_load_W, g_load_tt;
+ #define H3Y_SETUP_A_ABI_ONLY 1
+ #include "setup_a.h"
+ #undef H3Y_SETUP_A_ABI_ONLY
+@@ -301,6 +308,7 @@
+         { sgx_status_t s = ecall_h3b_merge(g_eid, &rc, S, S, g_olen, ids.data()); if (s || rc) die("fmerge", s, rc); }
+         double t5 = now_s();
+         /* ms_merge is still the merge's time and ms_fetch the fetch's, now in the other order */
++        g_load_W = o[2]; g_load_tt = o[3];
+         rt[0] = (t1 - t0) * 1e3; rt[1] = (t2b - t1) * 1e3; rt[2] = (t2 - t2b) * 1e3; rt[3] = (t3 - t2) * 1e3; rt[4] = (t5 - t4) * 1e3; rt[5] = (t4 - t3) * 1e3; rt[6] = (t5 - t0) * 1e3;
+         if (record) fprintf(fr, "%u,%u,%u,%u,%u,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n", k, i, o[2], F, o[3], rt[0], rt[1], rt[2], rt[3], rt[4], rt[5], rt[6]);
+     };
+@@ -421,6 +429,11 @@
+         last_pt = now_s();
+     };
+     g_f_on_yield = [&]() { point(0); };
++    if (getenv("PAD_CELLS")) {
++#include "pad_cells.inc"
++    } else if (getenv("LOAD_RATE") || getenv("LOAD_LIST")) {
++#include "load_loop.inc"
++    } else {
+     int fd = lock_timing();
+     double t_upd_sum = 0;
+     const uint32_t RREF = getenv("H3E_RREF") ? atoi(getenv("H3E_RREF")) : 0;
+@@ -519,6 +532,7 @@
+         }
+     }
+     flock(fd, LOCK_UN); close(fd);
++    }
+     if (NREF && !trace_out && !dep) {                    /* after the replay's inserts and moves wrote codes */
+         std::vector<uint32_t> touched, wide; for (uint32_t i = 0; i < nupd; i++) { touched.push_back(upd[2 * i]); if (w[upd[2 * i]] >= 32) wide.push_back(upd[2 * i]); }
+         if (ref_check(touched, NREF, "after, updated entities") + ref_check(wide, NREF, "after, updated entities of W >= 32 at the start")) return 6;
+@@ -538,6 +552,10 @@
+     for (uint32_t i = 0; i < nupd; i++) if (upd[2 * i + 1] != 0xFFFFFFFFu) { dead[upd[2 * i]].push_back(upd[2 * i + 1]); chk.push_back(upd[2 * i]); }
+     for (auto &d : dead) { std::sort(d.second.begin(), d.second.end()); d.second.erase(std::unique(d.second.begin(), d.second.end()), d.second.end()); }
+     std::sort(chk.begin(), chk.end()); chk.erase(std::unique(chk.begin(), chk.end()), chk.end());
++    if (getenv("LOAD_VERIFY_MAX")) { size_t mx = strtoull(getenv("LOAD_VERIFY_MAX"), 0, 10);
++        if (mx && chk.size() > mx) { std::vector<uint32_t> s2; size_t st = (chk.size() + mx - 1) / mx;
++            for (size_t i = 0; i < chk.size(); i += st) s2.push_back(chk[i]);
++            fprintf(stderr, "VERIFY_SAMPLE %zu of %zu entities (LOAD_VERIFY_MAX)\n", s2.size(), chk.size()); chk.swap(s2); } }
+     uint64_t bad = 0;
+     for (uint32_t e : chk) { uint32_t b, sq; auto it = dead.find(e); ecall_f_verify(g_eid, &b, e, &sq, it == dead.end() ? nullptr : it->second.data(), it == dead.end() ? 0u : (uint32_t)it->second.size()); bad += b; }
+     fprintf(stderr, "VERIFY entities=%zu bad=%llu stash_peak=%u\n", chk.size(), (unsigned long long)bad, stash_peak(store));
+--- a/App/load_answers.h
++++ b/App/load_answers.h
+@@ -0,0 +1,20 @@
++#pragma once
++/* tag is constant per schedule and is attached at serialization, outside timing. */
++struct LoadAnswer {
++    uint32_t idx, ent, applied, where, step, epoch, W, tt;
++    uint64_t qseed;
++    uint32_t ids[10];
++};
++static void load_write_answers(const std::string &path, const std::string &tag,
++                               const std::vector<LoadAnswer> &a) {
++    FILE *f = fopen(path.c_str(), "w");
++    if (!f) { perror(path.c_str()); exit(2); }
++    fprintf(f, "tag,idx,ent,qseed,applied,where,step,epoch,W,tt,id0,id1,id2,id3,id4,id5,id6,id7,id8,id9\n");
++    for (const auto &q : a) {
++        fprintf(f, "%s,%u,%u,%llu,%u,%u,%u,%u,%u,%u", tag.c_str(), q.idx, q.ent,
++                (unsigned long long)q.qseed, q.applied, q.where, q.step, q.epoch, q.W, q.tt);
++        for (auto id : q.ids) fprintf(f, ",%u", id);
++        fprintf(f, "\n");
++    }
++    if (fclose(f)) { perror(path.c_str()); exit(2); }
++}
+--- a/App/load_loop.inc
++++ b/App/load_loop.inc
+@@ -0,0 +1,179 @@
++/* Open-loop load driver, one server loop. Included inside mode_h3f (h3f_app.inc) in place of the update replay, after setup,
++ * the re-randomization pass and the pre-run checks; the lane and payload checks and the read-back follow.
++ * Env: LOAD_RATE queries per second, LOAD_M writes per query, LOAD_NQ queries scheduled (warm-up included; the summary drops it),
++ * LOAD_QDRAW=records weights query entities by initial record counts (unset or uniform: uniform draws), LOAD_SEED,
++ * LOAD_REAL=1 waits in real time when idle (otherwise the clock advances to the next arrival), LOAD_CAP_S a wall-time cap,
++ * LOAD_LIST="tag:rate:m:nq:seed,..." runs several schedules after one setup. Queries go ahead of writes; a started write,
++ * query or boundary step runs to its end. Queued queries run between the steps of a maintenance boundary; writes wait for
++ * the whole boundary. Latency is completion minus scheduled arrival.
++ * Per operation (load_sched.h): where = 0 outside a boundary, 1 inside selection, 2 after a stage batch, 3 after a move chunk,
++ * 4 inside compaction. Outputs: OUT.ops.csv, OUT.bnd.csv, OUT.ans.csv, OUT.load.txt. Both growth rules use this driver; the
++ * state's rule word selects the arm. */
++{
++    /* LOAD_LIST: several schedules in one process, "tag:rate:m:nq:seed,...", each writing OUT_<tag>.*; setup is paid once.
++     * The update position carries over from one schedule to the next, so boundaries fall where one long replay would put them.
++     * Without LOAD_LIST, one schedule from LOAD_RATE, LOAD_M, LOAD_NQ and LOAD_SEED, written to OUT.* as before. */
++    const char *qdraw = getenv("LOAD_QDRAW");
++    const bool records = qdraw && std::string(qdraw) == "records";
++    if (qdraw && !records && std::string(qdraw) != "uniform") {
++        fprintf(stderr, "LOAD_QDRAW must be uniform or records (got '%s')\n", qdraw); return 2;
++    }
++    std::vector<std::vector<std::string>> L_items;
++    {   std::string s = getenv("LOAD_LIST") ? getenv("LOAD_LIST") : std::string(":") + getenv("LOAD_RATE") + ":" + (getenv("LOAD_M") ? getenv("LOAD_M") : "0") + ":" + getenv("LOAD_NQ") + ":" + getenv("LOAD_SEED");
++        size_t p0 = 0;
++        while (p0 <= s.size()) { size_t p1 = s.find(',', p0); if (p1 == std::string::npos) p1 = s.size();
++            std::string it = s.substr(p0, p1 - p0); std::vector<std::string> f; size_t a = 0;
++            while (true) { size_t b = it.find(':', a); if (b == std::string::npos) { f.push_back(it.substr(a)); break; } f.push_back(it.substr(a, b - a)); a = b + 1; }
++            if (f.size() != 5) { fprintf(stderr, "LOAD_LIST item '%s' needs tag:rate:m:nq:seed\n", it.c_str()); return 2; }
++            L_items.push_back(f); p0 = p1 + 1; } }
++    const std::string out_base = out;
++    uint32_t applied_all = 0;
++    for (const std::vector<std::string> &L_f : L_items) {
++    const std::string out = L_f[0].empty() ? out_base : out_base + "_" + L_f[0];
++    const double lam = atof(L_f[1].c_str()), mw = atof(L_f[2].c_str());
++    const uint32_t nq = (uint32_t)atoi(L_f[3].c_str());
++    const uint64_t lseed = strtoull(L_f[4].c_str(), 0, 10);
++    const bool real = getenv("LOAD_REAL") && atoi(getenv("LOAD_REAL"));
++    const bool spin = getenv("LOAD_SPIN") && atoi(getenv("LOAD_SPIN"));   /* real time, idle by busy-wait */
++    const double cap_s = getenv("LOAD_CAP_S") ? atof(getenv("LOAD_CAP_S")) : 1e9;
++    LoadSched LS = load_sched(lam, mw, nq, lseed, nU, records ? sz.data() : nullptr);
++    const size_t nw = LS.wa.size();
++    if (applied_all + nw > nupd) { fprintf(stderr, "LOAD needs %zu more updates after %u, the state has %u\n", nw, applied_all, nupd); return 2; }
++    fprintf(stderr, "LOAD %s S=%u rate=%.4f m=%.2f nq=%u nw=%zu seed=%llu real=%d spin=%d span=%.1f s%s\n", h[14] ? "lock" : "cohort", S, lam, mw, nq, nw, (unsigned long long)lseed, (int)real, (int)spin, nq ? LS.qa[nq - 1] / 1e3 : 0.0, records ? " qdraw=records" : "");
++    std::vector<LoadOp> ops; ops.reserve(nq + nw);
++    /* Value-initialize before T0, touching the answer storage before the timed
++     * getrusage samples. Timed dispatch only fills an already allocated slot. */
++    std::vector<LoadAnswer> answers(nq);
++    FILE *fbn = fopen((out + ".bnd.csv").c_str(), "w");
++    fprintf(fbn, "k,start_ms,end_ms,ms_select,n_yield,ms_stage,n_stage,ms_move,n_chunk,max_chunk_ms,ms_compact,n_cy,ms_cy,max_cy,sq_cy,cy_yields,q_inside,ms_q_inside,moves,blocks,recs,region\n");
++    std::deque<uint32_t> qq, wq;
++    size_t qi = 0, wi = 0; uint32_t applied = applied_all, nq_done = 0; const uint32_t applied0 = applied_all;
++    double adv = 0, lag_max = 0, lock_wait = 0; bool capped = false;
++    double tl = now_s();
++    int fdl = lock_timing();
++    lock_wait = now_s() - tl;
++    const double T0 = now_s();
++    auto vnow = [&]() { return (now_s() - T0) * 1e3 + adv; };
++    auto over = [&]() { if (!capped && now_s() - T0 > cap_s) { capped = true; fprintf(stderr, "LOAD_CAP after %.0f s, %zu of %u queries arrived\n", now_s() - T0, qi, nq); } return capped; };
++    auto admit = [&]() { double v = vnow(); while (qi < nq && LS.qa[qi] <= v) qq.push_back((uint32_t)qi++); while (wi < nw && LS.wa[wi] <= v) wq.push_back((uint32_t)wi++); };
++    uint32_t q_in_b = 0, cur_bk = 0, cur_step = 0; double q_ms_b = 0;
++    auto serve_q = [&](uint32_t j, uint8_t where, uint8_t idle) {
++        LoadOp o{}; o.idx = j; o.kind = 0; o.where = where; o.idle = idle; o.arr = LS.qa[j]; o.qlen = (uint32_t)qq.size();
++        o.k = where ? cur_bk : k0 + applied / N; o.batch = where ? cur_step : 0;
++        struct rusage r0, r1; getrusage(RUSAGE_SELF, &r0);
++        o.st = vnow();
++        x = LS.qx[j];
++        one_read(LS.qe[j], o.k, j, false);
++        o.en = vnow();
++        LoadAnswer &a = answers[nq_done];
++        a.idx = j; a.ent = LS.qe[j]; a.qseed = LS.qx[j]; a.applied = applied;
++        a.where = where; a.step = o.batch; a.epoch = o.k; a.W = g_load_W; a.tt = g_load_tt;
++        memcpy(a.ids, ids.data(), sizeof(a.ids));
++        getrusage(RUSAGE_SELF, &r1);
++        o.W = g_load_W; o.tt = (uint8_t)g_load_tt; o.minf = r1.ru_minflt - r0.ru_minflt; o.majf = r1.ru_majflt - r0.ru_majflt;
++        if (where) { q_in_b++; q_ms_b += o.en - o.st; }
++        ops.push_back(o); nq_done++;
++    };
++    auto drain = [&](uint8_t where) { admit(); while (!qq.empty() && !over()) { uint32_t j = qq.front(); qq.pop_front(); serve_q(j, where, 0); admit(); } };
++    uint32_t n_yield = 0;
++    g_f_on_yield = [&]() { n_yield++; cur_step = n_yield; drain(1); };
++    auto run_boundary = [&]() {
++        uint32_t k = k0 + (applied - 1) / N;
++        cur_bk = k; q_in_b = 0; q_ms_b = 0; n_yield = 0;
++        double b0 = vnow();
++        int nb = 0;
++        { sgx_status_t s = ecall_f_b_select(g_eid, &nb); if (s || nb <= 0) die("select", s, nb); }
++        double b1 = vnow();
++        cur_step = n_yield + 1; drain(1);
++        double tstage = 0, tmv = 0, mxc = 0; uint32_t nch = 0, mi = 0;
++        for (int b = 0; b < nb; b++) {
++            double s0 = vnow(); int end = 0;
++            { sgx_status_t s = ecall_f_b_stage(g_eid, &end, (uint32_t)b); if (s || end < 0) die("stage", s, end); }
++            tstage += vnow() - s0;
++            cur_step = (uint32_t)b; drain(2);
++            for (; mi < (uint32_t)end; mi++) {
++                std::atomic<int> more;
++                auto fm = [&](int q) { int rc; sgx_status_t s = ecall_f_b_move(g_eid, &rc, q, mi); if (s || (rc && rc != 2)) die("move", s, rc); if (rc == 2) more = 1; };
++                do { more = 0; double c0 = vnow(); if (pool) pool->run(fm); else fm(0); double c1 = vnow(); tmv += c1 - c0; mxc = std::max(mxc, c1 - c0); nch++; cur_step = nch; drain(3); } while (more);
++                int rc; { sgx_status_t s = ecall_f_b_mdone(g_eid, &rc, mi); if (s || rc) die("mdone", s, rc); }
++            }
++        }
++        double b2 = vnow(), cy_last=b2, cy_sum=0, cy_max=0, cy_sq=0;
++        uint32_t cy_n=0;
++        auto cy_gap = [&]() { double d=vnow()-cy_last; cy_n++; cy_sum+=d; cy_max=std::max(cy_max,d); cy_sq+=d*d; };
++        g_f_on_yield = [&]() { cy_gap(); cur_step=cy_n; drain(4); cy_last=vnow(); };
++        { int rc; sgx_status_t s = ecall_f_b_compact(g_eid, &rc); if (s || rc) die("compact", s, rc); }
++        double b3 = vnow(); cy_gap();
++        g_f_on_yield = [&]() { n_yield++; cur_step=n_yield; drain(1); };
++        uint64_t mism; ecall_f_stat(g_eid, &mism, 2); if (mism) { fprintf(stderr, "STAGE_MISMATCH k=%u\n", k); exit(6); }
++        auto stat = [&](uint32_t w2) { uint64_t v; ecall_f_stat(g_eid, &v, w2); return (unsigned long long)v; };
++        fprintf(fbn, "%u,%.3f,%.3f,%.3f,%u,%.3f,%d,%.3f,%u,%.3f,%.3f,%u,%.3f,%.3f,%.3f,%u,%u,%.3f,%llu,%llu,%llu,%llu\n", k, b0, b3, b1 - b0, n_yield, tstage, nb, tmv, nch, mxc, b3 - b2, cy_n, cy_sum, cy_max, cy_sq, cy_n-1,
++                q_in_b, q_ms_b, stat(1), stat(12), stat(13), stat(0));
++        fflush(fbn);
++    };
++    auto serve_w = [&](uint32_t j, uint8_t idle) {
++        uint32_t i = applied;
++        uint32_t e = upd[2 * i], qd = upd[2 * i + 1], kind = qd != 0xFFFFFFFFu, outq = 0;
++        LoadOp o{}; o.idx = j; o.kind = (uint8_t)(1 + kind); o.idle = idle; o.arr = LS.wa[j]; o.qlen = (uint32_t)wq.size(); o.k = k0 + i / N;
++        struct rusage r0, r1; getrusage(RUSAGE_SELF, &r0);
++        o.st = vnow();
++        { int rc; sgx_status_t s = ecall_f_u_dir(g_eid, &rc, kind, e, kind ? qd : 0, ((uint64_t)e << 32) ^ i, &outq); if (s || rc) die("udir", s, rc); }
++        auto fo = [&](int q) { int rc; sgx_status_t s = ecall_f_u_oram(g_eid, &rc, q); if (s || rc) die("uoram", s, rc); };
++        if (pool) pool->run(fo); else fo(0);
++        if (kind) {
++            int rc; sgx_status_t s = ecall_f_del_tags(g_eid, &rc); if (s || rc) die("dtags", s, rc);
++            s = ecall_f_u_pay(g_eid, &rc); if (s || rc) die("upay", s, rc);
++            auto fd2 = [&](int t) { int r2; sgx_status_t s2 = ecall_f_del_pass(g_eid, &r2, t, S); if (s2 || r2) die("dpass", s2, r2); };
++            if (pool) pool->run(fd2); else fd2(0);
++            s = ecall_f_del_row(g_eid, &rc); if (s || rc) die("drow", s, rc);
++        } else {
++            int rc; sgx_status_t s = ecall_f_u_pay(g_eid, &rc); if (s || rc) die("upay", s, rc);
++            s = ecall_f_u_r(g_eid, &rc); if (s || rc) die("ur", s, rc);
++        }
++        o.en = vnow();
++        getrusage(RUSAGE_SELF, &r1);
++        { uint64_t ir; ecall_f_stat(g_eid, &ir, 17); o.inrun = (uint32_t)(ir != 0); }
++        o.minf = r1.ru_minflt - r0.ru_minflt; o.majf = r1.ru_majflt - r0.ru_majflt;
++        ops.push_back(o);
++        applied++;
++        if (applied % N == 0) run_boundary();
++    };
++    auto wait_until = [&](double tgt) {
++        for (;;) {
++            double d = tgt - vnow(); if (d <= 0) return;
++            if (d > 0.6 && !spin) { double s = (d - 0.4) / 1e3; struct timespec ts; ts.tv_sec = (time_t)s; ts.tv_nsec = (long)((s - (double)ts.tv_sec) * 1e9); nanosleep(&ts, nullptr); }
++            else _mm_pause();
++        }
++    };
++    uint8_t idle_next = 1; size_t next_mark = 5000;
++    for (;;) {
++        if (ops.size() >= next_mark) { fprintf(stderr, "LOAD_MARK wall=%.0f s ops=%zu queries_arrived=%zu writes_arrived=%zu applied=%u qq=%zu wq=%zu\n", now_s() - T0, ops.size(), qi, wi, applied, qq.size(), wq.size()); next_mark += 5000; }
++        if (over()) break;
++        admit();
++        if (!qq.empty()) { uint32_t j = qq.front(); qq.pop_front(); serve_q(j, 0, idle_next); idle_next = 0; continue; }
++        if (!wq.empty()) { uint32_t j = wq.front(); wq.pop_front(); serve_w(j, idle_next); idle_next = 0; continue; }
++        if (qi >= nq && wi >= nw) break;
++        double nxt = std::min(qi < nq ? LS.qa[qi] : 1e300, wi < nw ? LS.wa[wi] : 1e300), v = vnow();
++        if (nxt > v) { if (real) wait_until(nxt); else adv += nxt - v; idle_next = 1; }
++    }
++    double t_end = vnow(), wall = now_s() - T0;
++    flock(fdl, LOCK_UN); close(fdl);
++    g_f_on_yield = nullptr;
++    fclose(fbn);
++    load_write_ops((out + ".ops.csv").c_str(), ops);
++    answers.resize(nq_done);
++    load_write_answers(out + ".ans.csv", L_f[0], answers);
++    for (const LoadOp &o : ops) if (o.idle && o.st - o.arr > lag_max) lag_max = o.st - o.arr;
++    uint32_t lane_bad = 0, pay_bad = 0;
++    ecall_f_lane_check(g_eid, &lane_bad); ecall_f_pay_check(g_eid, &pay_bad, 64);
++    FILE *fs = fopen((out + ".load.txt").c_str(), "w");
++    fprintf(fs, "arm=%s S=%u rate=%.6f m=%.4f nq=%u nw=%zu seed=%llu real=%d nq_done=%u nw_done=%u boundaries=%u last_arr_ms=%.3f end_ms=%.3f wall_s=%.2f skipped_s=%.2f lock_wait_s=%.2f capped=%d lag_max_ms=%.4f lane_bad=%u pay_bad=%u%s\n",
++            h[14] ? "lock" : "cohort", S, lam, mw, nq, nw, (unsigned long long)lseed, (int)real, nq_done, applied - applied0, applied / N - applied0 / N, std::max(nq ? LS.qa[nq - 1] : 0.0, nw ? LS.wa[nw - 1] : 0.0), t_end, wall, adv / 1e3, lock_wait, (int)capped, lag_max, lane_bad, pay_bad, records ? " qdraw=records" : "");
++    fclose(fs);
++    fprintf(stderr, "LOAD_DONE queries=%u applied=%u boundaries=%u wall=%.1f s skipped=%.1f s capped=%d lane_bad=%u pay_bad=%u\n", nq_done, applied, applied / N, wall, adv / 1e3, (int)capped, lane_bad, pay_bad);
++    applied_all = applied;
++    if (lane_bad || pay_bad) return 7;
++    if (capped) return 5;
++    }
++    nupd = applied_all;                                 /* the read-back below samples the updates applied */
++}
+--- a/App/load_sched.h
++++ b/App/load_sched.h
+@@ -0,0 +1,46 @@
++/* The open-loop arrival schedule. Queries arrive as a Poisson process of rate lam per second, writes as an independent Poisson
++ * process of rate lam * mw, cut at the last query's arrival. Each query also gets an entity (uniform over nU unless record
++ * weights are supplied) and a query-vector seed. Times in ms. */
++#pragma once
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <cmath>
++#include <cstdint>
++#include <vector>
++struct LoadSched { std::vector<double> qa, wa; std::vector<uint32_t> qe; std::vector<uint64_t> qx; };
++static inline uint64_t ls_xs(uint64_t *s) { uint64_t x = *s; x ^= x << 13; x ^= x >> 7; x ^= x << 17; return *s = x; }
++static inline double ls_unif(uint64_t *s) { return ((double)(ls_xs(s) >> 11) + 0.5) * (1.0 / 9007199254740992.0); }
++static LoadSched load_sched(double lam, double mw, uint32_t nq, uint64_t seed, uint32_t nU, const uint32_t *wts = nullptr) {
++    LoadSched L; L.qa.resize(nq); L.qe.resize(nq); L.qx.resize(nq);
++    uint64_t a = (seed * 0x9E3779B97F4A7C15ull) | 1u, b = (seed * 0xD1B54A32D192ED03ull + 7u) | 1u, c = (seed * 0x94D049BB133111EBull + 11u) | 1u;
++    std::vector<uint64_t> prefix;
++    uint64_t total = 0;
++    if (wts) {
++        prefix.reserve(nU);
++        for (uint32_t e = 0; e < nU; e++) { total += wts[e]; prefix.push_back(total); }
++        if (!total) { fprintf(stderr, "LOAD_QDRAW records requires nonzero total weight\n"); exit(2); }
++    }
++    double t = 0;
++    for (uint32_t i = 0; i < nq; i++) { t += -std::log(ls_unif(&a)) / lam * 1e3; L.qa[i] = t; }
++    for (uint32_t i = 0; i < nq; i++) {
++        uint64_t v = ls_xs(&c);
++        /* Modulo mapping has total variation bias below 2^-40 for total < 2^24. */
++        L.qe[i] = wts ? (uint32_t)(std::upper_bound(prefix.begin(), prefix.end(), v % total) - prefix.begin())
++                      : (uint32_t)(v % (nU ? nU : 1u));
++        L.qx[i] = ls_xs(&c);
++    }
++    if (mw > 0 && nq) { double tw = 0; for (;;) { tw += -std::log(ls_unif(&b)) / (lam * mw) * 1e3; if (tw > L.qa[nq - 1]) break; L.wa.push_back(tw); } }
++    return L;
++}
++/* One operation as served. kind 0 query, 1 insert, 2 delete. where: 0 outside a boundary, 1 to 4 inside one. idle: the server
++ * waited (or skipped) for this arrival. */
++struct LoadOp { uint32_t idx, W, k, inrun, qlen, batch, bq; uint8_t kind, where, idle, tt; double arr, st, en, pass_ms, pst; long minf, majf; };
++static void load_write_ops(const char *path, const std::vector<LoadOp> &ops) {
++    FILE *f = fopen(path, "w");
++    fprintf(f, "idx,kind,arr_ms,start_ms,end_ms,svc_ms,lat_ms,W,tt,where,idle,epoch,inrun,qlen,batch,bq,pass_ms,pass_start_ms,minflt,majflt\n");
++    for (const LoadOp &o : ops)
++        fprintf(f, "%u,%u,%.4f,%.4f,%.4f,%.4f,%.4f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%.4f,%.4f,%ld,%ld\n", o.idx, o.kind, o.arr, o.st, o.en, o.en - o.st,
++                o.en - o.arr, o.W, o.tt, o.where, o.idle, o.k, o.inrun, o.qlen, o.batch, o.bq, o.pass_ms, o.pst, o.minf, o.majf);
++    fclose(f);
++}
+--- a/App/pad_cells.inc
++++ b/App/pad_cells.inc
+@@ -0,0 +1,56 @@
++{
++    uint32_t M = (uint32_t)strtoul(getenv("PAD_CELLS"), nullptr, 10);
++    uint32_t repn = getenv("PAD_REP") ? (uint32_t)strtoul(getenv("PAD_REP"), nullptr, 10) : 6u;
++    uint64_t seed = getenv("PAD_SEED") ? strtoull(getenv("PAD_SEED"), nullptr, 10) : 20261116ull;
++    uint64_t rng = seed | 1u;
++    std::vector<uint32_t> pick;
++    for (uint32_t e = 0; e < nU; e++) if (sz[e]) pick.push_back(e);
++    const char *qdraw = getenv("LOAD_QDRAW");
++    const bool records = qdraw && std::string(qdraw) == "records";
++    if (qdraw && !records && std::string(qdraw) != "uniform") {
++        fprintf(stderr, "LOAD_QDRAW must be uniform or records (got '%s')\n", qdraw); return 2;
++    }
++    if (records) {
++        M = (uint32_t)std::min((size_t)M, pick.size());
++        pick.clear();
++        std::vector<uint64_t> prefix; prefix.reserve(nU);
++        uint64_t total = 0;
++        for (uint32_t e = 0; e < nU; e++) { total += sz[e]; prefix.push_back(total); }
++        std::vector<uint8_t> seen(nU, 0);
++        /* Rejecting previous picks gives record-weighted successive sampling. */
++        while (pick.size() < M) {
++            uint32_t e = (uint32_t)(std::upper_bound(prefix.begin(), prefix.end(), ls_xs(&rng) % total) - prefix.begin());
++            if (!seen[e]) { seen[e] = 1; pick.push_back(e); }
++        }
++        fprintf(stderr, "PAD_QDRAW records M=%zu\n", pick.size());
++    } else {
++    /* Rejection removes modulo bias in the Fisher-Yates draw. */
++    for (size_t i = pick.size(); i > 1; i--) {
++        uint64_t v, lim = (0ull - (uint64_t)i) % i;
++        do { v = ls_xs(&rng); } while (v < lim);
++        std::swap(pick[i - 1], pick[v % i]);
++    }
++    if (pick.size() > M) pick.resize(M);
++    }
++    struct Cell { uint32_t rep, ent, W, tt; double rt[7]; };
++    std::vector<Cell> cells; cells.reserve((size_t)repn * pick.size());
++    int padfd = lock_timing();
++    for (uint32_t rep = 0; rep < repn; rep++) for (uint32_t e : pick) {
++        x = (seed ^ ((uint64_t)rep << 32) ^ ((uint64_t)e * 0x9e3779b97f4a7c15ull)) | 1u;
++        one_read(e, 0, 0, false);
++        Cell c; c.rep = rep; c.ent = e; c.W = g_load_W; c.tt = g_load_tt;
++        memcpy(c.rt, rt, sizeof(c.rt)); cells.push_back(c);
++    }
++    flock(padfd, LOCK_UN); close(padfd);
++    FILE *pf = fopen((out + ".pad.csv").c_str(), "w");
++    if (!pf) { perror("pad.csv"); return 2; }
++    fprintf(pf, "rep,ent,w,p,size,W_read,tt,ms_dir,ms_oram,ms_f2,ms_r,ms_merge,ms_fetch,ms_total\n");
++    for (const Cell &c : cells) {
++        uint32_t e = c.ent;
++        fprintf(pf, "%u,%u,%u,%u,%u,%u,%u", c.rep, e, w[e], p[e], sz[e], c.W, c.tt);
++        for (double ms : c.rt) fprintf(pf, ",%.4f", ms);
++        fprintf(pf, "\n");
++    }
++    fclose(pf);
++    nupd = 0; /* no replay writes were applied; the normal read-back below sees setup state */
++}
+--- a/Enclave/h3f.inc
++++ b/Enclave/h3f.inc
+@@ -1848,6 +1848,9 @@
+         hd_cmov_u32(m, &o.start, h.start); hd_cmov_u32(m, &o.p, h.p); hd_cmov_u32(m, &o.w, h.w);
+         hit |= m;
+     }
++#ifdef T_WOVR_ALL
++    if (o.w < T_WOVR_ALL) o.w = T_WOVR_ALL; /* access counts only; answers meaningless */
++#endif
+ #ifdef T_WOVR_FROM
+     if (o.w == T_WOVR_FROM) o.w = T_WOVR_TO;          /* bench only: an entity of width FROM read at width TO */
+ #endif
