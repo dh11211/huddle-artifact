@@ -1,6 +1,6 @@
 # Huddle
 
-Code for the paper "Huddle: Entity-Private Retrieval over Shared Stores with Cohort-Based Growth in SGX". Huddle is a
+Code for the paper "Huddle: Oblivious Vector Search with Dynamic Volume Hiding in SGX". Huddle is a
 doubly oblivious retrieval store in an Intel SGX enclave. This is a research prototype and is not ready for production use.
 
 ## What is here
