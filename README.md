@@ -65,26 +65,24 @@ https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/benchmark/0core/rat
 
 ```bash
 export STREAM_DIR=$HOME/huddle_stream STATES_DIR=$HOME/huddle_states
-cd native && python3 make_states.py $STREAM_DIR /path/to/Books.csv.gz $STATES_DIR cohort:100000:500:8
-STATE=$STATES_DIR/u_100000_500.state ../scripts/run_stages.sh setup_eval
+(cd native && python3 make_states.py $STREAM_DIR /path/to/Books.csv.gz $STATES_DIR cohort:100000:500:8)
+STATE=$STATES_DIR/u_100000_500.state scripts/run_stages.sh setup_eval
 ```
 
 `make_states.py` takes under an hour on one core. `setup_eval` runs the setup of §V-A on one and seven workers (about
 2 h 20 min). To measure one point of Fig. 3, set `STATE`, `RATE` (queries per second, the multiple times the knee in the
-figure's caption), `NQ` (number of queries) and `WORKERS` (1, 2, 4 or 7), then:
+figure's caption), `NQ` (number of queries) and `WORKERS` (1 or 7), then:
 
 ```bash
 scripts/run_stages.sh load_eval
 scripts/summarize_load.py results/runs/le_1    # le_7 for seven workers
 ```
 
-The times at two and four workers in §V-C and §V-D use a build that also admits those worker counts.
-`scripts/workers_2_4.py` changes six lines: the shard division by 2 and 4, and the two-tier read's settings per shard. The
-build also reserves a few more ORAM node versions for the larger trees. Every other build is unchanged.
+The times at two and four workers in §V-C and §V-D come from a build that also admits those worker counts
+(`scripts/workers_2_4.py`). Build it as above with the name `load24` and check it on the small stores. `load_eval` then
+takes `WORKERS=2` or `4`.
 
 ```bash
-scripts/build.sh load24
+docker run --rm --user $(id -u):$(id -g) -v $PWD:$PWD -w $PWD huddle-sgx scripts/build.sh load24
 scripts/run_stages.sh load24    # small stores at two and four workers, about 5 minutes
 ```
-
-`load_eval` then takes `WORKERS=2` or `4`.
